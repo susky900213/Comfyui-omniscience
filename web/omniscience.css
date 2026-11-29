@@ -70,6 +70,22 @@ body > #comfyui-omniscience-launcher {
 .omniscience-project-dialog p { margin: 8px 0 14px; }
 .omniscience-project-dialog .omniscience-field { margin-bottom: 8px; }
 .omniscience-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.omniscience-security-dialog-backdrop { position: fixed; inset: 0; z-index: 10003; display: flex; align-items: center; justify-content: center; padding: 20px; background: #0009; }
+.omniscience-security-dialog { display: flex; width: min(760px, 96vw); max-height: min(820px, 92vh); flex-direction: column; border: 1px solid #5a536e; border-radius: 8px; color: #e9e7f2; background: #272431; box-shadow: 0 12px 40px #000b; }
+.omniscience-security-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid #413b58; }
+.omniscience-security-dialog-header h3 { margin: 0; }
+.omniscience-security-dialog-summary { display: flex; align-items: center; gap: 10px; padding: 12px 18px 0; }
+.omniscience-security-dialog-body { min-height: 0; overflow-y: auto; padding: 0 18px; }
+.omniscience-security-dialog-body .omniscience-security-report { border: 0; padding: 0; background: transparent; }
+.omniscience-security-report-section { margin: 16px 0 7px; color: #d7d1e8; font-size: 12px; }
+.omniscience-security-report-field { display: flex; gap: 10px; margin: 4px 0; color: #cfc8e0; font-size: 11px; }
+.omniscience-security-report-field > strong { flex: 0 0 92px; color: #aaa5b8; font-weight: 500; }
+.omniscience-security-report-field > span { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.omniscience-security-report-field-list { display: block; }
+.omniscience-security-report-field-list > strong { display: block; margin-bottom: 3px; }
+.omniscience-security-report-field-warning { color: #f0c674; }
+.omniscience-security-raw { max-height: 220px; overflow: auto; margin: 6px 0 0; padding: 8px; border-radius: 5px; color: #d7d1e8; background: #1f1d27; font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.omniscience-copy-fallback { position: fixed; top: -1000px; left: -1000px; width: 1px; height: 1px; opacity: 0; }
 .omniscience-header, .omniscience-tabs, .omniscience-composer, .omniscience-confirm-actions, .omniscience-toolbar, .omniscience-inline-actions { display: flex; align-items: center; }
 .omniscience-header { justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid #373445; font-size: 16px; }
 .omniscience-header-title { display: flex; min-width: 0; align-items: baseline; gap: 10px; }

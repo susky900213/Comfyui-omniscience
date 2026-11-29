@@ -789,7 +789,7 @@ function requestProjectFolder() {
   actions.append(cancel, confirm);
   dialog.append(title, description, label, error, actions);
   backdrop.appendChild(dialog);
-  panel.appendChild(backdrop);
+  document.body.appendChild(backdrop);
 
   let finish;
   const promise = new Promise((resolve) => { finish = resolve; });
@@ -2075,7 +2075,7 @@ function workflowCandidateCard(jobId, candidate, options = {}) {
         const security = securityError?.payload?.security;
         if (!security) {
           if (options.inline) card.appendChild(el("p", "omniscience-workflow-candidate-meta warning", `安全检查失败：${securityError.message}`));
-          else showError(securityError);
+          if (!options.inline) showError(securityError);
           return;
         }
         const report = securityReport(security);
@@ -2672,6 +2672,7 @@ function taskNodeRow(task) {
   );
   row.append(port, header, description, footer);
   row.appendChild(nodeActions(skillSecurityControl(task.metadata?.security), () => scanTaskProject(task.id), scanKey));
+  taskSecurityReviewControl(row.querySelector(".omniscience-security"), task.metadata?.security);
   const open = el("span", "omniscience-node-open", "打开工作流");
   open.setAttribute("role", "button");
   open.tabIndex = 0;
@@ -4023,6 +4024,11 @@ function resetSkillEditor() {
 
 const SECURITY_LABELS = { clean: "安全", review: "需复核", blocked: "已阻止" };
 const SEVERITY_LABELS = { critical: "严重", high: "高危", medium: "中危", low: "提示" };
+const SECURITY_REPORT_FIELDS = new Set([
+  "engine", "mode", "verdict", "severity", "findings", "domains", "source", "root", "checked_at",
+  "scripts_executed", "files_scanned", "files_total", "files_skipped", "bytes_scanned", "truncated",
+  "inventory", "dependencies", "imports", "model", "ai_model", "ai_verdict", "fallback",
+]);
 
 function securityEngineText(security) {
   const engine = String(security?.engine || "");
@@ -4037,7 +4043,36 @@ function securityVerdict(security) {
   return SECURITY_LABELS[security?.verdict] || "未检测";
 }
 
+function securityReportValue(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (Array.isArray(value)) return value.length ? value.join("、") : "—";
+  if (typeof value === "object") return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+function securityCheckedAtText(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return securityReportValue(value);
+  const date = new Date(numeric > 1e12 ? numeric : numeric * 1000);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+function securityReportField(label, value, className = "") {
+  const row = el("div", `omniscience-security-report-field${className ? ` ${className}` : ""}`);
+  row.append(el("strong", "", label), el("span", "", securityReportValue(value)));
+  return row;
+}
+
+function securityReportSection(title) {
+  return el("h4", "omniscience-security-report-section", title);
+}
+
 function securityReport(security) {
+  return securityReportView(security, false);
+}
+
+function securityReportView(security, full = false) {
   const box = el("div", "omniscience-security-report");
   const engine = securityEngineText(security);
   if (engine) box.appendChild(el("p", "omniscience-hint", engine));
@@ -4045,19 +4080,157 @@ function securityReport(security) {
   if (security?.files_scanned !== undefined) {
     box.appendChild(el("p", "omniscience-hint", `覆盖：${security.files_scanned}/${security.files_total || 0} 个文件${security.truncated ? "（已截断）" : ""}`));
   }
-  const domains = security?.domains || [];
-  const findings = security?.findings || [];
+  const domains = Array.isArray(security?.domains) ? security.domains : security?.domains ? [String(security.domains)] : [];
+  const findings = Array.isArray(security?.findings)
+    ? security.findings.filter((finding) => finding && typeof finding === "object")
+    : [];
   for (const finding of findings) {
     const item = el("div", "omniscience-security-finding");
     item.appendChild(el("span", `omniscience-severity ${finding.severity}`, SEVERITY_LABELS[finding.severity] || finding.severity));
     item.appendChild(el("strong", "", finding.title || finding.rule));
     if (finding.advice) item.appendChild(el("p", "", finding.advice));
-    for (const evidence of finding.evidence || []) item.appendChild(el("code", "", evidence));
+    if (full) {
+      if (finding.rule) item.appendChild(securityReportField("规则", finding.rule));
+      if (finding.occurrences !== undefined) item.appendChild(securityReportField("命中次数", finding.occurrences));
+      if (finding.files?.length) item.appendChild(securityReportField("涉及文件", finding.files));
+    }
+    const evidence = Array.isArray(finding.evidence) ? finding.evidence : finding.evidence ? [finding.evidence] : [];
+    for (const entry of evidence) item.appendChild(el("code", "", entry));
     box.appendChild(item);
   }
   if (domains.length) box.appendChild(el("p", "omniscience-hint", `外部域名：${domains.join("、")}`));
   if (!findings.length && !domains.length) box.appendChild(el("p", "omniscience-hint", "未发现风险项。"));
+  if (full) {
+    box.appendChild(securityReportSection("扫描信息"));
+    box.append(
+      securityReportField("结论", securityVerdict(security)),
+      securityReportField("最高严重级别", SEVERITY_LABELS[security?.severity] || security?.severity || "clean"),
+      securityReportField("检测引擎", security?.engine),
+      securityReportField("检测模式", security?.mode),
+      securityReportField("审核模型", security?.ai_model || security?.model),
+      securityReportField("AI 结论", security?.ai_verdict),
+      securityReportField("来源", security?.source),
+      securityReportField("扫描根目录", security?.root),
+      securityReportField("检查时间", security?.checked_at ? securityCheckedAtText(security.checked_at) : "—"),
+      securityReportField("执行包内脚本", security?.scripts_executed),
+    );
+    if (security?.fallback) box.appendChild(securityReportField("回退说明", security.fallback, " omniscience-security-report-field-warning"));
+    box.appendChild(securityReportSection("扫描覆盖"));
+    box.append(
+      securityReportField("已扫描文件", security?.files_scanned),
+      securityReportField("发现文件总数", security?.files_total),
+      securityReportField("跳过文件", security?.files_skipped),
+      securityReportField("扫描字节数", security?.bytes_scanned),
+      securityReportField("扫描是否截断", security?.truncated),
+    );
+    for (const [title, key] of [["文件清单", "inventory"], ["依赖", "dependencies"], ["导入模块", "imports"]]) {
+      if (security?.[key] === undefined) continue;
+      box.appendChild(securityReportSection(title));
+      box.appendChild(securityReportField(title, security[key], " omniscience-security-report-field-list"));
+    }
+    const unknown = Object.fromEntries(Object.entries(security || {}).filter(([key]) => !SECURITY_REPORT_FIELDS.has(key)));
+    if (Object.keys(unknown).length) {
+      box.appendChild(securityReportSection("其他报告字段"));
+      const raw = el("pre", "omniscience-security-raw", JSON.stringify(unknown, null, 2));
+      raw.setAttribute("data-omniscience-no-translate", "true");
+      box.appendChild(raw);
+    }
+  }
   return box;
+}
+
+async function copySecurityReport(security) {
+  const text = JSON.stringify(security || {}, null, 2);
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch { /* use the textarea fallback below */ }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "true");
+  textarea.className = "omniscience-copy-fallback";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const copied = document.execCommand("copy");
+  textarea.remove();
+  if (!copied) throw new Error("浏览器拒绝了复制操作。");
+}
+
+function openTaskSecurityReview(security, returnFocus = null) {
+  const panel = document.getElementById(PANEL_ID);
+  if (!panel || !security) return;
+  document.getElementById("comfyui-omniscience-security-dialog")?.remove();
+  const backdrop = el("div", "omniscience-security-dialog-backdrop");
+  backdrop.id = "comfyui-omniscience-security-dialog";
+  const dialog = el("section", "omniscience-security-dialog");
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  dialog.setAttribute("aria-labelledby", "omniscience-security-dialog-title");
+  const header = el("div", "omniscience-security-dialog-header");
+  const title = el("h3", "", "安全复核详情");
+  title.id = "omniscience-security-dialog-title";
+  const close = button("关闭", "omniscience-secondary");
+  close.setAttribute("aria-label", t("关闭安全复核详情"));
+  header.append(title, close);
+  const summary = el("div", "omniscience-security-dialog-summary");
+  summary.append(
+    el("span", `omniscience-security-badge ${security?.verdict || "unknown"}`, securityVerdict(security)),
+    el("span", "omniscience-hint", security?.severity ? `最高严重级别：${SEVERITY_LABELS[security.severity] || security.severity}` : ""),
+  );
+  const body = el("div", "omniscience-security-dialog-body");
+  body.appendChild(securityReportView(security, true));
+  const actions = el("div", "omniscience-dialog-actions");
+  const copy = button("复制完整报告", "omniscience-primary");
+  const feedback = el("span", "omniscience-hint");
+  copy.onclick = async () => {
+    copy.disabled = true;
+    feedback.textContent = t("正在复制…");
+    try {
+      await copySecurityReport(security);
+      feedback.textContent = t("已复制完整报告。");
+    } catch (error) {
+      feedback.textContent = t(`复制失败：${error.message}`);
+    } finally { copy.disabled = false; }
+  };
+  actions.append(copy, feedback);
+  dialog.append(header, summary, body, actions);
+  backdrop.appendChild(dialog);
+  panel.appendChild(backdrop);
+  const closeDialog = () => {
+    backdrop.remove();
+    returnFocus?.focus?.();
+  };
+  close.onclick = closeDialog;
+  backdrop.onclick = (event) => { if (event.target === backdrop) closeDialog(); };
+  backdrop.onkeydown = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeDialog();
+    }
+  };
+  close.focus();
+}
+
+function taskSecurityReviewControl(wrap, security) {
+  if (!wrap || !security?.verdict || security.verdict === "clean") return;
+  const badge = wrap.querySelector(".omniscience-security-badge");
+  wrap.querySelector(".omniscience-security-report")?.remove();
+  if (!badge) return;
+  badge.title = t("点击查看安全检测详情");
+  badge.setAttribute("role", "button");
+  badge.tabIndex = 0;
+  const open = (event) => {
+    event.stopPropagation();
+    openTaskSecurityReview(security, badge);
+  };
+  badge.onclick = open;
+  badge.onkeydown = (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    open(event);
+  };
 }
 
 function skillSecurityControl(security) {
