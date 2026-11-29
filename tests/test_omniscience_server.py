@@ -2968,6 +2968,20 @@ class GitHubNodeSearchTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 node_search.GitHubNodeSearcher.search(value)
 
+    def test_search_accepts_comfyui_custom_node_name_separators(self):
+        for value in (
+            "ShowText|pysssss",
+            "WD14Tagger|pysssss",
+            "LayerUtility: PurgeVRAM V2",
+            "LayerUtility: ImageScaleByAspectRatio V2",
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(node_search._class_name(value, "GitHub"), value)
+
+        for value in ("node/with-slash", "node?with-query", "node#with-fragment"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                node_search._class_name(value, "GitHub")
+
     def test_github_proxy_search_returns_only_canonical_public_repository_candidates(self):
         payload = {
             "items": [

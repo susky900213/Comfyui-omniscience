@@ -125,7 +125,12 @@ def _class_name(value: Any, platform: str) -> str:
     if len(raw_name) > 160 or re.search(r"[\x00-\x1f\x7f]", raw_name):
         raise ValueError(f"节点类名无效，无法安全搜索 {platform}。")
     name = raw_name.strip()
-    if not name or not re.fullmatch(r"[\w .-]{1,160}", name):
+    # ComfyUI uses ``|`` for frontend/node-pack suffixes (for example
+    # ``ShowText|pysssss``) and ``:`` in namespaced custom-node names (for
+    # example ``LayerUtility: PurgeVRAM V2``).  Both are ordinary class-name
+    # characters, not URL or shell syntax; the search URLs below still encode
+    # the value with ``urlencode``.
+    if not name or not re.fullmatch(r"[\w .:|-]{1,160}", name):
         raise ValueError(f"节点类名无效，无法安全搜索 {platform}。")
     return name
 
