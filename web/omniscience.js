@@ -21,6 +21,9 @@ const state = {
   context: [],
   contextStats: null,
   settings: null,
+  models: [],
+  modelsLoading: false,
+  modelScanBusy: {},
   mcp: [],
   skills: [],
   selectedSkillIds: [],
@@ -108,7 +111,7 @@ function applyLocale(locale) {
   localize(document.getElementById(PANEL_ID));
   localize(document.getElementById(LAUNCHER_ID));
   renderPanel();
-  if (!["settings", "skills", "mcp"].includes(state.view)) setView(state.view);
+  if (!["settings", "models", "skills", "mcp"].includes(state.view)) setView(state.view);
 }
 
 async function syncLocale(force = false) {
@@ -3186,6 +3189,21 @@ function renderPanel() {
   renderFileMenu();
 }
 
+async function loadModels() {
+  state.modelsLoading = true;
+  try {
+    const previous = new Map(state.models.map((model) => [String(model.id || model.path), model.security]));
+    const result = await request("/omniscience/models");
+    state.models = (result.models || []).map((model) => ({
+      ...model,
+      security: model.security || previous.get(String(model.id || model.path)) || null,
+    }));
+    return state.models;
+  } finally {
+    state.modelsLoading = false;
+  }
+}
+
 async function loadTasks() {
   const result = await request("/omniscience/tasks");
   state.tasks = result.tasks || [];
@@ -3319,6 +3337,7 @@ async function loadTask(taskId, { resetSkills = true, openWorkflow = false } = {
   renderPanel();
   if (loaded) await syncCurrentWorkflow({ silent: true });
   if (state.view === "settings") loadSettings().then(renderSettings).catch(showError);
+  if (state.view === "models") loadModels().then(renderModels).catch(showError);
   if (state.view === "checkpoints") renderCheckpoints().catch(showError);
   if (state.view === "skills") loadSkills().then(renderSkills).catch(showError);
 }
@@ -3571,13 +3590,14 @@ function showError(error) {
 
 function setView(view) {
   state.view = view;
-  const views = { chat: ".omniscience-chat-view", checkpoints: ".omniscience-checkpoints-area", files: ".omniscience-files-area", workflow: ".omniscience-workflow-area", mcp: ".omniscience-mcp-area", settings: ".omniscience-settings-area", skills: ".omniscience-skills-area" };
+  const views = { chat: ".omniscience-chat-view", checkpoints: ".omniscience-checkpoints-area", files: ".omniscience-files-area", workflow: ".omniscience-workflow-area", mcp: ".omniscience-mcp-area", models: ".omniscience-models-area", settings: ".omniscience-settings-area", skills: ".omniscience-skills-area" };
   for (const [name, selector] of Object.entries(views)) {
     document.querySelector(`#${PANEL_ID} ${selector}`)?.classList.toggle("omniscience-hidden", name !== view);
     document.querySelector(`#${PANEL_ID} [data-view="${name}"]`)?.classList.toggle("active", name === view);
   }
   if (view === "files") renderFiles();
   if (view === "workflow") renderWorkflow();
+  if (view === "models") loadModels().then(renderModels).catch(showError);
   if (view === "settings") loadSettings().then(renderSettings).catch(showError);
   if (view === "mcp") loadMcp().then(renderMcp).catch(showError);
   if (view === "checkpoints") renderCheckpoints().catch(showError);
@@ -3969,6 +3989,141 @@ function renderSettings() {
   };
   area.append(contextLabel, hint, save);
   appendDonationSection(area);
+}
+
+const MODEL_SECURITY_LABELS = {
+  CLEAN: "安全",
+  SUSPICIOUS: "需复核",
+  MALICIOUS: "恶意风险",
+  ERROR: "检测错误",
+};
+
+function modelSecurityClass(security) {
+  const verdict = String(security?.verdict || "").toUpperCase();
+  if (verdict === "CLEAN") return "clean";
+  if (["SUSPICIOUS", "MALICIOUS"].includes(verdict)) return "danger";
+  if (verdict === "ERROR") return "error";
+  return "unknown";
+}
+
+function modelSecurityLabel(security) {
+  return MODEL_SECURITY_LABELS[String(security?.verdict || "").toUpperCase()] || "未检测";
+}
+
+function modelSecurityReport(container, security) {
+  container.replaceChildren();
+  if (!security) return;
+  const verdict = String(security.verdict || "ERROR").toUpperCase();
+  const heading = el("div", "omniscience-model-security-heading");
+  heading.append(
+    el("strong", "", `检测结论：${MODEL_SECURITY_LABELS[verdict] || verdict}`),
+    el("span", `omniscience-model-security-badge ${modelSecurityClass(security)}`, verdict),
+  );
+  container.appendChild(heading);
+  if (security.error) container.appendChild(el("p", "omniscience-error", `检测错误：${security.error}`));
+  const fields = [
+    ["检测引擎", `${security.engine || "gguf-radar"}${security.engine_version ? ` ${security.engine_version}` : ""}`],
+    ["GGUF 信息", [security.gguf_version ? `v${security.gguf_version}` : "", security.architecture ? `架构 ${security.architecture}` : "", security.file_size ? formatModelDownloadSize(security.file_size) : ""].filter(Boolean).join(" · ")],
+    ["覆盖数据", security.bytes_inspected ? formatModelDownloadSize(security.bytes_inspected) : "—"],
+    ["检查时间", security.checked_at ? new Date(Number(security.checked_at) * 1000).toLocaleString() : "—"],
+  ];
+  fields.filter(([, value]) => value && value !== "—").forEach(([label, value]) => {
+    container.appendChild(el("p", "omniscience-model-security-field", `${label}：${value}`));
+  });
+  const findings = Array.isArray(security.template_findings) ? security.template_findings : [];
+  if (security.overlay_bytes > 0) {
+    container.appendChild(el("p", "omniscience-model-security-finding danger", `文件尾部存在额外数据：${formatModelDownloadSize(security.overlay_bytes)}`));
+  }
+  if (findings.length) {
+    container.appendChild(el("strong", "omniscience-model-security-section", `Chat template 风险（${findings.length}）`));
+    findings.slice(0, 12).forEach((finding) => {
+      const severity = String(finding.severity || "").toUpperCase();
+      const detail = finding.description || finding.detail || finding.category || finding.rule || "未提供详情";
+      container.appendChild(el("p", `omniscience-model-security-finding ${severity === "CRITICAL" || severity === "HIGH" ? "danger" : ""}`, `[${severity || "INFO"}] ${detail}`));
+    });
+  }
+  const raw = el("details", "omniscience-model-security-raw-details");
+  raw.append(el("summary", "", "查看完整检测报告"), el("pre", "omniscience-security-raw", JSON.stringify(security, null, 2)));
+  container.appendChild(raw);
+}
+
+async function scanModel(model, buttonNode, card) {
+  const key = String(model.id || model.path);
+  if (state.modelScanBusy[key]) return;
+  state.modelScanBusy[key] = true;
+  buttonNode.disabled = true;
+  buttonNode.textContent = "检测中…";
+  card.classList.remove("clean", "danger", "error");
+  const status = card.querySelector(".omniscience-model-status");
+  if (status) status.textContent = "正在使用 gguf-radar 检测…";
+  try {
+    const result = await request("/omniscience/models/scan", {
+      method: "POST",
+      body: JSON.stringify({ id: model.id || model.path }),
+    });
+    model.security = result.security || null;
+  } catch (error) {
+    model.security = { verdict: "ERROR", error: error.message, engine: "gguf-radar" };
+  } finally {
+    delete state.modelScanBusy[key];
+    renderModels();
+  }
+}
+
+function renderModels() {
+  const area = document.querySelector(`#${PANEL_ID} .omniscience-models-area`);
+  if (!area) return;
+  area.replaceChildren(
+    el("h3", "", "模型"),
+    el("p", "omniscience-hint", "列出 ComfyUI 已注册模型目录中的模型文件。安全检测仅支持 .gguf；检测不会运行模型或其中的模板。"),
+  );
+  const actions = el("div", "omniscience-inline-actions");
+  const refresh = button(state.modelsLoading ? "正在刷新…" : "刷新模型列表", "omniscience-primary");
+  refresh.disabled = state.modelsLoading;
+  refresh.onclick = async () => {
+    refresh.disabled = true;
+    try { await loadModels(); renderModels(); }
+    catch (error) { showError(error); }
+  };
+  actions.appendChild(refresh);
+  area.appendChild(actions);
+  if (state.modelsLoading && !state.models.length) {
+    area.appendChild(el("p", "omniscience-hint", "正在读取 ComfyUI 模型目录…"));
+    return;
+  }
+  if (!state.models.length) {
+    area.appendChild(el("p", "omniscience-hint", "ComfyUI 模型目录中暂未找到模型文件。请先在设置中配置 ComfyUI 目录，或确认 ComfyUI 已注册模型路径。"));
+    return;
+  }
+  area.appendChild(el("p", "omniscience-model-count", `共 ${state.models.length} 个模型文件`));
+  const list = el("div", "omniscience-model-list");
+  state.models.forEach((model) => {
+    const card = el("article", "omniscience-model-card");
+    const security = model.security;
+    const verdictClass = security ? modelSecurityClass(security) : "unknown";
+    card.classList.add(verdictClass);
+    const header = el("div", "omniscience-model-card-heading");
+    header.append(
+      el("strong", "omniscience-model-name", model.name || model.display_path),
+      el("span", `omniscience-model-security-badge ${verdictClass}`, model.security_supported ? modelSecurityLabel(security) : "不支持检测"),
+    );
+    const meta = el("p", "omniscience-model-meta", [model.display_path, formatModelDownloadSize(model.size)].filter(Boolean).join(" · "));
+    meta.title = model.path || "";
+    const status = el("p", "omniscience-model-status omniscience-hint", security ? `最近检测：${modelSecurityLabel(security)}` : model.security_supported ? "尚未检测" : "该文件不是 .gguf，暂不支持安全检测");
+    card.append(header, meta, status);
+    if (model.security_supported) {
+      const scan = button(security ? "重新检测" : "开始安全检测", "omniscience-secondary omniscience-model-scan");
+      scan.onclick = () => scanModel(model, scan, card);
+      card.appendChild(scan);
+      if (security) {
+        const report = el("div", "omniscience-model-security-report");
+        modelSecurityReport(report, security);
+        card.appendChild(report);
+      }
+    }
+    list.appendChild(card);
+  });
+  area.appendChild(list);
 }
 
 function appendDonationSection(area) {
@@ -4559,7 +4714,7 @@ function buildPanel() {
   clearHistoryButton.onclick = clearHistory;
   toolbar.append(modes, status, clearHistoryButton, cancel);
   const tabs = el("nav", "omniscience-tabs");
-  for (const [view, label] of [["chat", "对话"], ["checkpoints", "检查点"], ["files", "文件"], ["workflow", "工作流"], ["mcp", "MCP"], ["skills", "Skill"], ["settings", "设置"]]) {
+  for (const [view, label] of [["chat", "对话"], ["checkpoints", "检查点"], ["files", "文件"], ["workflow", "工作流"], ["mcp", "MCP"], ["skills", "Skill"], ["models", "模型"], ["settings", "设置"]]) {
     const tab = button(label, view === "chat" ? "active" : "");
     tab.dataset.view = view;
     tab.onclick = () => setView(view);
@@ -4718,7 +4873,7 @@ function buildPanel() {
   actions.append(uploadButton, filePicker, mentionButton, networkButton);
   composer.append(textarea, actions, send);
   chat.append(log, context, skillSelector, composer);
-  views.append(chat, el("section", "omniscience-checkpoints-area omniscience-hidden"), el("section", "omniscience-files-area omniscience-hidden"), el("section", "omniscience-workflow-area omniscience-hidden"), el("section", "omniscience-mcp-area omniscience-hidden"), el("section", "omniscience-settings-area omniscience-hidden"), el("section", "omniscience-skills-area omniscience-hidden"));
+  views.append(chat, el("section", "omniscience-checkpoints-area omniscience-hidden"), el("section", "omniscience-files-area omniscience-hidden"), el("section", "omniscience-workflow-area omniscience-hidden"), el("section", "omniscience-mcp-area omniscience-hidden"), el("section", "omniscience-models-area omniscience-hidden"), el("section", "omniscience-settings-area omniscience-hidden"), el("section", "omniscience-skills-area omniscience-hidden"));
   main.append(toolbar, tabs, views);
   layout.append(sidebar, main);
   panel.append(header, layout);

@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .. import node_review, node_security, skill_review, skill_security, uploads
+from .. import model_manager, node_review, node_security, skill_review, skill_security, uploads
 from ..agent.node_install import NodeSecurityBlockedError
 from ..constants import (
     MAX_CURRENT_WORKFLOW_BYTES,
@@ -34,6 +34,23 @@ def register_system_routes(routes: Any) -> None:
             return _response(deps.legacy_agent().settings.update(values))
         except (ValueError, OSError) as exc:
             return _response({"error": str(exc)}, status=400)
+    @routes.get("/omniscience/models")
+    async def omniscience_models(request):
+        try:
+            return _response(await asyncio.to_thread(model_manager.list_models, deps.legacy_agent().settings))
+        except (ValueError, OSError, RuntimeError) as exc:
+            return _response({"error": str(exc)}, status=400)
+    @routes.post("/omniscience/models/scan")
+    async def omniscience_scan_model(request):
+        try:
+            values = await _body(request)
+            model_id = values.get("id", values.get("path"))
+            result = await asyncio.to_thread(model_manager.scan_model, deps.legacy_agent().settings, model_id)
+            return _response(result)
+        except ValueError as exc:
+            return _response({"error": str(exc)}, status=400)
+        except (OSError, RuntimeError) as exc:
+            return _response({"error": str(exc)}, status=503)
     @routes.get("/omniscience/files")
     async def omniscience_files(request):
         try:

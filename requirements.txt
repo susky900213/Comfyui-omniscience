@@ -2,6 +2,10 @@
 # Python environment, but it is listed here for standalone dependency setup.
 aiohttp>=3.9,<4.0
 
+# GGUF model security scanning. The backend also installs this pinned version
+# lazily from a domestic PyPI mirror when a GGUF scan is first requested.
+gguf-radar==0.1.5
+
 # Optional browser automation support. Uncomment this line when browser tools
 # are enabled, then run: python -m playwright install chromium
 # playwright>=1.40,<2.0

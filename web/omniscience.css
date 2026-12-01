@@ -241,7 +241,7 @@ body > #comfyui-omniscience-launcher {
 .omniscience-tabs button { border: 0; border-radius: 4px; padding: 7px 12px; color: #bbb6ce; background: transparent; cursor: pointer; }
 .omniscience-tabs button.active { color: white; background: #4f3db5; }
 .omniscience-views { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.omniscience-chat-view, .omniscience-files-area, .omniscience-settings-area, .omniscience-checkpoints-area, .omniscience-mcp-area, .omniscience-workflow-area, .omniscience-skills-area { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 12px; }
+.omniscience-chat-view, .omniscience-files-area, .omniscience-settings-area, .omniscience-checkpoints-area, .omniscience-mcp-area, .omniscience-models-area, .omniscience-workflow-area, .omniscience-skills-area { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 12px; }
 .omniscience-hidden { display: none !important; }
 .omniscience-messages { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 2px 12px; }
 .omniscience-welcome { margin: 28px 10px; padding: 16px; border: 1px solid #49435e; border-radius: 8px; background: #272431; }
@@ -334,6 +334,31 @@ body > #comfyui-omniscience-launcher {
 .omniscience-severity.low { background: #33303f; color: #a9a2bd; }
 .omniscience-skill-preview { max-height: 130px; overflow: auto; margin: 7px 0; }
 .omniscience-skills-area { overflow-y: auto; }
+.omniscience-models-area { overflow-y: auto; }
+.omniscience-model-count { margin: 4px 0 8px; color: #cfc8e0; font-size: 12px; }
+.omniscience-model-list { display: flex; min-height: 0; flex-direction: column; gap: 9px; overflow-y: auto; }
+.omniscience-model-card { border: 1px solid #49435e; border-radius: 7px; padding: 10px; background: #272431; }
+.omniscience-model-card.clean { border-color: #426b55; background: #202d27; }
+.omniscience-model-card.danger { border-color: #8d4e58; background: #30232a; }
+.omniscience-model-card.error { border-color: #756a4c; background: #302b21; }
+.omniscience-model-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.omniscience-model-name { min-width: 0; overflow-wrap: anywhere; }
+.omniscience-model-meta { margin: 5px 0; color: #aaa5b8; font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+.omniscience-model-status { margin: 5px 0; }
+.omniscience-model-scan { margin-top: 4px; padding: 5px 9px; font-size: 11px; }
+.omniscience-model-security-badge { flex: 0 0 auto; border-radius: 999px; padding: 2px 8px; font-size: 10px; }
+.omniscience-model-security-badge.clean { color: #d8f5e5; background: #286046; }
+.omniscience-model-security-badge.danger { color: #ffd1d1; background: #713b46; }
+.omniscience-model-security-badge.error { color: #f4d89a; background: #665633; }
+.omniscience-model-security-badge.unknown { color: #cfc8e0; background: #494260; }
+.omniscience-model-security-report { margin-top: 9px; border-top: 1px solid #4a4560; padding-top: 8px; }
+.omniscience-model-security-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.omniscience-model-security-field { margin: 4px 0; color: #bdb8ca; font-size: 11px; overflow-wrap: anywhere; }
+.omniscience-model-security-section { display: block; margin-top: 8px; color: #d7d1e8; font-size: 11px; }
+.omniscience-model-security-finding { margin: 4px 0; color: #cfc8e0; font-size: 11px; overflow-wrap: anywhere; }
+.omniscience-model-security-finding.danger { color: #f0a8a8; }
+.omniscience-model-security-raw-details { margin-top: 8px; color: #aaa5b8; font-size: 11px; }
+.omniscience-model-security-raw-details summary { cursor: pointer; }
 .omniscience-settings-area { overflow-y: auto; }
 button.omniscience-primary, .omniscience-primary { border: 0; border-radius: 5px; padding: 8px 12px; color: #fff; background: #5b47ce; cursor: pointer; }
 button.omniscience-secondary { border: 1px solid #5a536e; border-radius: 5px; padding: 8px 12px; color: #ddd8e8; background: transparent; cursor: pointer; }
@@ -350,7 +375,7 @@ button:disabled { opacity: .55; cursor: wait; }
 .omniscience-custom-provider-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
 .omniscience-custom-provider-row input { flex: 1; min-width: 120px; border: 1px solid #504a68; border-radius: 5px; padding: 6px; color: #eee; background: #24222d; }
 .omniscience-json-editor { min-height: 210px; resize: vertical; border: 1px solid #504a68; border-radius: 5px; padding: 8px; color: #eee; background: #24222d; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.omniscience-settings-area h3, .omniscience-files-area h3, .omniscience-workflow-area h3, .omniscience-checkpoints-area h3, .omniscience-mcp-area h3, .omniscience-skills-area h3 { margin: 4px 0 14px; }
+.omniscience-settings-area h3, .omniscience-files-area h3, .omniscience-workflow-area h3, .omniscience-checkpoints-area h3, .omniscience-mcp-area h3, .omniscience-models-area h3, .omniscience-skills-area h3 { margin: 4px 0 14px; }
 .omniscience-workflow-editor { flex: 1; min-height: 300px; resize: vertical; }
 .omniscience-workflow-section-title { margin: 14px 0 5px; color: #d7d1e8; font-size: 13px; }
 .omniscience-workflow-area { overflow-y: auto; }
