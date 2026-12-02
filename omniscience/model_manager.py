@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import json
 import os
 import subprocess
 import sys
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import paths
+from .util import secure_file_permissions
 
 GGUF_RADAR_VERSION = "0.1.5"
 DEFAULT_PIP_INDEX_URL = "https://pypi.tuna.tsinghua.edu.cn/simple"
@@ -47,6 +49,72 @@ MODEL_CATEGORIES = (
 )
 
 _RADAR_INSTALL_LOCK = threading.Lock()
+_SECURITY_CACHE_LOCK = threading.RLock()
+SECURITY_CACHE_FILENAME = "model_security.json"
+
+
+def _security_cache_path() -> Path:
+    """Return the persistent GGUF scan cache path for the current installation."""
+    return Path(paths.STATE_DIRECTORY).expanduser() / SECURITY_CACHE_FILENAME
+
+
+def _load_security_cache() -> dict[str, Any]:
+    """Load persisted scan results, tolerating an absent or corrupt cache."""
+    cache_path = _security_cache_path()
+    try:
+        value = json.loads(cache_path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(value, dict):
+        return {}
+    records = value.get("models", value)
+    return records if isinstance(records, dict) else {}
+
+
+def _save_security_cache(model: dict[str, Any], security: dict[str, Any]) -> None:
+    """Persist one scan result atomically, keyed by the model's absolute path."""
+    cache_path = _security_cache_path()
+    with _SECURITY_CACHE_LOCK:
+        records = _load_security_cache()
+        records[str(model["path"])] = {
+            "size": int(model["size"]),
+            "modified_at_ns": int(model.get("modified_at_ns", 0)),
+            "security": security,
+        }
+        payload = {"version": 1, "models": records}
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = cache_path.with_name(
+            f".{cache_path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        try:
+            temporary_path.write_text(
+                json.dumps(payload, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            os.replace(temporary_path, cache_path)
+            secure_file_permissions(cache_path)
+        finally:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _restore_security(model: dict[str, Any], records: dict[str, Any]) -> None:
+    """Restore a result only when the model file still has the scanned identity."""
+    record = records.get(str(model["path"]))
+    if not isinstance(record, dict):
+        return
+    try:
+        same_file = (
+            int(record.get("size")) == int(model["size"])
+            and int(record.get("modified_at_ns")) == int(model.get("modified_at_ns", 0))
+        )
+    except (TypeError, ValueError):
+        return
+    security = record.get("security")
+    if same_file and isinstance(security, dict):
+        model["security"] = security
 
 
 def _settings_data(settings: Any) -> dict[str, Any]:
@@ -146,6 +214,7 @@ def _model_record(category: str, folder: Path, path: Path) -> dict[str, Any] | N
         "suffix": path.suffix.lower(),
         "size": stat.st_size,
         "modified_at": stat.st_mtime,
+        "modified_at_ns": stat.st_mtime_ns,
         "security_supported": path.suffix.casefold() == ".gguf",
         "security": None,
     }
@@ -154,6 +223,7 @@ def _model_record(category: str, folder: Path, path: Path) -> dict[str, Any] | N
 def list_models(settings: Any) -> dict[str, Any]:
     """List model files under the directories known to ComfyUI."""
     directories = _registered_model_directories(settings)
+    security_cache = _load_security_cache()
     models: list[dict[str, Any]] = []
     seen_files: set[Path] = set()
     for category, folder in directories:
@@ -172,10 +242,18 @@ def list_models(settings: Any) -> dict[str, Any]:
             record = _model_record(category, folder, path)
             if record is None:
                 continue
+            if record["security_supported"]:
+                _restore_security(record, security_cache)
             seen_files.add(path)
             models.append(record)
 
-    models.sort(key=lambda item: (str(item["display_path"]).casefold(), str(item["path"]).casefold()))
+    models.sort(
+        key=lambda item: (
+            0 if str(item.get("suffix", "")).casefold() == ".gguf" else 1,
+            str(item["display_path"]).casefold(),
+            str(item["path"]).casefold(),
+        )
+    )
     configured_root = _configured_comfyui_root(settings)
     return {
         "status": "ok",
@@ -286,6 +364,7 @@ def scan_model(settings: Any, model_id: Any) -> dict[str, Any]:
     report["checked_at"] = time.time()
     report["verdict"] = str(report.get("verdict") or "ERROR").upper()
     model["security"] = report
+    _save_security_cache(model, report)
     return {"model": model, "security": report}
 
 
