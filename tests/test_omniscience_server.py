@@ -6123,6 +6123,53 @@ class WorkflowModelSourceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(refreshed_plan["models"][0]["status"], "selected_local")
         self.assertEqual(refreshed_plan["missing_models"], [])
 
+    async def test_local_model_selection_updates_nested_subgraph_canvas_widget(self):
+        self._add_missing_models([("nested-lora.safetensors", "lora_name")])
+        comfyui = Path(self.directory.name) / "ComfyUI"
+        model_dir = comfyui / "models" / "loras"
+        model_dir.mkdir(parents=True)
+        (model_dir / "local-lora.safetensors").write_bytes(b"local lora")
+        self.agent.settings.update({"comfyui_directory": str(comfyui)})
+        metadata = dict(self.agent.workflow_job(self.job["id"])["metadata"])
+        metadata["workflow"] = {
+            "nodes": [],
+            "definitions": {
+                "subgraphs": [
+                    {
+                        "nodes": [
+                            {
+                                "id": 125,
+                                "type": "LoraLoaderModelOnly",
+                                "inputs": [
+                                    {"name": "lora_name", "link": None},
+                                    {"name": "strength_model", "link": None},
+                                ],
+                                "widgets_values": ["nested-lora.safetensors", 0.75],
+                                "widgets_values_named": {
+                                    "lora_name": "nested-lora.safetensors",
+                                    "strength_model": 0.75,
+                                },
+                            }
+                        ]
+                    }
+                ]
+            },
+        }
+        metadata["inspection"]["models"][0]["nodes"] = ["125"]
+        self.agent.store.update_workflow_job(self.job["id"], metadata=metadata)
+
+        plan = self.agent.dependency_plan(self.job["id"])
+        self.assertEqual(plan["models"][0]["local_candidates"], ["loras/local-lora.safetensors"])
+        selected = self.agent.select_workflow_local_model(
+            self.job["id"], "nested-lora.safetensors", "loras/local-lora.safetensors"
+        )
+
+        self.assertEqual(selected["status"], "local_model_selected")
+        job = self.agent.workflow_job(self.job["id"])
+        nested_node = job["metadata"]["workflow"]["definitions"]["subgraphs"][0]["nodes"][0]
+        self.assertEqual(nested_node["widgets_values_named"]["lora_name"], "local-lora.safetensors")
+        self.assertEqual(nested_node["widgets_values"][0], "local-lora.safetensors")
+
     async def test_identical_content_with_different_filename_is_automatically_used(self):
         self._add_missing_models([("workflow-vae.safetensors", "vae_name")])
         comfyui = Path(self.directory.name) / "ComfyUI"
@@ -8639,6 +8686,17 @@ class WebRegressionTests(unittest.TestCase):
         self.assertIn("async function openTaskCanvasWorkflow(taskId)", source)
         self.assertIn("await loadWorkflowToCanvas(taskCanvasWorkflow(workflowResult))", source)
         self.assertIn("applyEvents(events.events || [], { allowCanvasOpen: false })", source)
+
+    def test_local_model_selection_loads_replaced_workflow_on_canvas(self):
+        source = (Path(__file__).resolve().parents[1] / "web" / "omniscience.js").read_text(encoding="utf-8")
+        selection_start = source.index("localPicker.onchange = async () =>")
+        selection_end = source.index("group.appendChild(localPicker)", selection_start)
+        selection = source[selection_start:selection_end]
+
+        self.assertIn("const selected = await request(", selection)
+        self.assertIn("selected?.job?.metadata?.workflow", selection)
+        self.assertIn("await loadWorkflowToCanvas(workflow)", selection)
+        self.assertLess(selection.index("await loadWorkflowToCanvas(workflow)"), selection.index("const refreshed = await request("))
 
     def test_current_task_displays_prompt_length(self):
         source = (Path(__file__).resolve().parents[1] / "web" / "omniscience.js").read_text(encoding="utf-8")

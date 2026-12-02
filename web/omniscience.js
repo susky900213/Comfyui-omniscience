@@ -708,23 +708,60 @@ function taskCanvasWorkflow(result) {
   throw new Error("该任务节点还没有可打开的工作流。");
 }
 
+function workflowDebugJson(workflow) {
+  try {
+    const serialized = JSON.stringify(workflow, null, 2);
+    return serialized === undefined ? String(workflow) : serialized;
+  } catch (error) {
+    return `[工作流 JSON 序列化失败：${error?.message || String(error)}]`;
+  }
+}
+
 async function loadWorkflowToCanvas(workflow) {
+  const workflowSummary = {
+    isObject: !!workflow && typeof workflow === "object" && !Array.isArray(workflow),
+    nodeCount: Array.isArray(workflow?.nodes) ? workflow.nodes.length : 0,
+    linkCount: Array.isArray(workflow?.links) ? workflow.links.length : 0,
+    hasPrompt: !!workflow?.prompt && typeof workflow.prompt === "object" && !Array.isArray(workflow.prompt),
+    loadGraphData: typeof app?.loadGraphData === "function",
+    loadApiJson: typeof app?.loadApiJson === "function",
+  };
+  console.log("[Comfyui-omniscience][workflow-load] 收到待加载工作流", workflowSummary, workflow);
+  console.log(`[Comfyui-omniscience][workflow-load] 完整工作流 JSON：\n${workflowDebugJson(workflow)}`);
   if (!workflow || typeof workflow !== "object" || Array.isArray(workflow)) {
+    console.error("[Comfyui-omniscience][workflow-load] 工作流内容无效", workflow);
     throw new Error("工作流内容无效，无法加载到当前画布。");
   }
   if (Array.isArray(workflow.nodes)) {
-    if (typeof app.loadGraphData !== "function") throw new Error("当前 ComfyUI 不支持导入工作流画布。");
+    if (typeof app.loadGraphData !== "function") {
+      console.error("[Comfyui-omniscience][workflow-load] app.loadGraphData 不可用", {
+        workflowSummary,
+        app,
+      });
+      throw new Error("当前 ComfyUI 不支持导入工作流画布。");
+    }
+    console.log("[Comfyui-omniscience][workflow-load] 调用 app.loadGraphData", workflow);
     await app.loadGraphData(workflow);
+    console.log("[Comfyui-omniscience][workflow-load] app.loadGraphData 已完成", workflowSummary);
     return;
   }
   const prompt = workflowApiPrompt(workflow);
   if (prompt && typeof app.loadApiJson === "function") {
+    console.log("[Comfyui-omniscience][workflow-load] 调用 app.loadApiJson", prompt);
     await app.loadApiJson(prompt);
+    console.log("[Comfyui-omniscience][workflow-load] app.loadApiJson 已完成", {
+      promptNodeCount: Object.keys(prompt).length,
+    });
     return;
   }
   if (prompt) {
+    console.error("[Comfyui-omniscience][workflow-load] app.loadApiJson 不可用", {
+      workflowSummary,
+      prompt,
+    });
     throw new Error("当前 ComfyUI 不支持将 API 工作流转换为画布，请更新 ComfyUI 前端后重试。");
   }
+  console.error("[Comfyui-omniscience][workflow-load] 工作流格式无法识别", workflow);
   throw new Error("该工作流不是可识别的 ComfyUI 画布或 API 格式。");
 }
 
@@ -1419,16 +1456,37 @@ function workflowCandidateCard(jobId, candidate, options = {}) {
               if (!localPicker.value) return;
               localPicker.disabled = true;
               try {
-                await request(`/omniscience/global-chat/workflows/${encodeURIComponent(jobId)}/dependencies/models/local`, {
+                console.log("[Comfyui-omniscience][local-model] 开始选择相似本地模型", {
+                  jobId,
+                  name,
+                  path: localPicker.value,
+                });
+                const selected = await request(`/omniscience/global-chat/workflows/${encodeURIComponent(jobId)}/dependencies/models/local`, {
                   method: "POST",
                   body: JSON.stringify({ name, path: localPicker.value }),
                 });
+                console.log("[Comfyui-omniscience][local-model] 本地模型选择接口响应", selected);
+                const workflow = selected?.job?.metadata?.workflow;
+                console.log("[Comfyui-omniscience][local-model] 从接口响应提取替换后的工作流", workflow);
+                console.log(`[Comfyui-omniscience][local-model] 后端返回的 metadata.workflow 完整 JSON：\n${workflowDebugJson(workflow)}`);
+                if (!workflow || typeof workflow !== "object" || Array.isArray(workflow)) {
+                  console.error("[Comfyui-omniscience][local-model] 接口响应中没有有效的 metadata.workflow", selected);
+                  throw new Error("模型已替换，但后端没有返回可加载的工作流。");
+                }
+                await loadWorkflowToCanvas(workflow);
+                console.log("[Comfyui-omniscience][local-model] 替换后的工作流已加载到画布", {
+                  jobId,
+                  name,
+                  path: localPicker.value,
+                });
                 const refreshed = await request(`/omniscience/global-chat/workflows/${encodeURIComponent(jobId)}/dependencies`);
+                console.log("[Comfyui-omniscience][local-model] 依赖计划刷新完成", refreshed);
                 plan = refreshed;
                 await renderModelSources(plan.models, candidatesByName, searchUrlsByName, searchCompleted);
                 renderRunStatus(plan);
                 maybeAppendExecute();
               } catch (error) {
+                console.error("[Comfyui-omniscience][local-model] 选择本地模型或加载工作流失败", error);
                 localPicker.disabled = false;
                 localPicker.value = "";
                 showError(error);

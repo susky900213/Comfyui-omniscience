@@ -239,50 +239,101 @@ class WorkflowModelSourcesMixin:
 
     @staticmethod
     def _replace_workflow_model_reference(workflow: dict[str, Any], model: dict[str, Any], selected_path: str) -> bool:
-        sources: list[Any] = []
-        if isinstance(workflow.get("prompt"), dict):
-            sources.append(workflow["prompt"])
-        if isinstance(workflow.get("nodes"), list):
-            sources.append(workflow["nodes"])
-        if not sources:
-            sources.append(workflow.get("nodes"))
         target_nodes = {str(node_id) for node_id in (model.get("nodes") or [])}
-        field = str(model.get("field") or "")
         old_value = str(model.get("name") or "")
+        fields = [str(model.get("field") or "").strip()]
+        fields.extend(str(field).strip() for field in model.get("loader_fields") or [])
+        fields = list(dict.fromkeys(field for field in fields if field))
         changed = False
-        for source in sources:
-            if isinstance(source, dict):
-                entries = [(str(node_id), node) for node_id, node in source.items() if isinstance(node, dict)]
-            elif isinstance(source, list):
-                entries = [(str(node.get("id") or index), node) for index, node in enumerate(source) if isinstance(node, dict)]
-            else:
+
+        def same_reference(value: Any) -> bool:
+            # Workflow exports from different platforms can use either slash
+            # style.  Normalize only separators; do not fall back to basename
+            # matching because two model folders may contain the same filename.
+            return str(value).replace("\\", "/") == old_value.replace("\\", "/")
+
+        def workflow_nodes(value: Any, key_hint: str = ""):
+            """Yield API, canvas, and nested-subgraph nodes with their IDs."""
+            if isinstance(value, dict):
+                node_id = value.get("id")
+                if node_id is None and key_hint and any(
+                    key in value for key in ("class_type", "type", "inputs", "widgets_values", "widgets_values_named")
+                ):
+                    node_id = key_hint
+                if node_id is not None and any(
+                    key in value for key in ("class_type", "type", "inputs", "widgets_values", "widgets_values_named")
+                ):
+                    yield str(node_id), value
+                for key, child in value.items():
+                    yield from workflow_nodes(child, str(key))
+            elif isinstance(value, list):
+                for index, child in enumerate(value):
+                    yield from workflow_nodes(child, str(index))
+
+        for node_id, node in workflow_nodes(workflow):
+            if node_id not in target_nodes:
                 continue
-            for node_id, node in entries:
-                if node_id not in target_nodes:
-                    continue
+
+            # API prompts and some custom exporters keep the selector in a
+            # named inputs object.
+            values = node.get("inputs") if isinstance(node.get("inputs"), dict) else None
+            if values is not None:
+                for field in fields:
+                    if field.startswith("widget_"):
+                        # A canvas-derived report can identify the original
+                        # widget index even after API conversion created named
+                        # inputs.  Preserve the old compatibility behavior.
+                        if any(same_reference(value) for value in values.values()):
+                            for input_name, value in list(values.items()):
+                                if same_reference(value):
+                                    values[input_name] = selected_path
+                                    changed = True
+                    elif field in values and same_reference(values[field]):
+                        values[field] = selected_path
+                        changed = True
+
+            # Newer canvas exports include the semantic widget name separately
+            # from the positional widgets_values list.
+            named_widgets = node.get("widgets_values_named")
+            if isinstance(named_widgets, dict):
+                for field in fields:
+                    if not field.startswith("widget_") and field in named_widgets and same_reference(named_widgets[field]):
+                        named_widgets[field] = selected_path
+                        changed = True
+
+            widgets = node.get("widgets_values")
+            if not isinstance(widgets, list):
+                continue
+            for field in fields:
                 if field.startswith("widget_"):
                     try:
                         index = int(field.removeprefix("widget_"))
-                        widgets = node.get("widgets_values")
-                        if isinstance(widgets, list) and index < len(widgets) and str(widgets[index]) == old_value:
+                        if 0 <= index < len(widgets) and same_reference(widgets[index]):
                             widgets[index] = selected_path
                             changed = True
-                        # The API prompt has named inputs after conversion,
-                        # while the inspection report may still identify the
-                        # original canvas value as widget_N.  Update the
-                        # matching value in the same node without guessing a
-                        # field name.
-                        values = node.get("inputs") if isinstance(node.get("inputs"), dict) else None
-                        if values is not None:
-                            for name, value in list(values.items()):
-                                if str(value) == old_value:
-                                    values[name] = selected_path
-                                    changed = True
                     except ValueError:
                         pass
-                else:
-                    values = node.get("inputs") if isinstance(node.get("inputs"), dict) else None
-                    if values is not None and str(values.get(field) or "") == old_value:
-                        values[field] = selected_path
-                        changed = True
+
+                    continue
+
+                # Legacy canvas nodes may not have widgets_values_named.  The
+                # parser derives the same positional order from unlinked input
+                # definitions, so use that explicit node metadata rather than
+                # guessing from arbitrary widget positions.
+                input_definitions = node.get("inputs")
+                if not isinstance(input_definitions, list):
+                    continue
+                widget_index = next(
+                    (
+                        index
+                        for index, input_definition in enumerate(input_definitions)
+                        if isinstance(input_definition, dict)
+                        and input_definition.get("link") is None
+                        and str(input_definition.get("name") or "").strip() == field
+                    ),
+                    None,
+                )
+                if widget_index is not None and widget_index < len(widgets) and same_reference(widgets[widget_index]):
+                    widgets[widget_index] = selected_path
+                    changed = True
         return changed
