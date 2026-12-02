@@ -24,6 +24,9 @@ const state = {
   models: [],
   modelsLoading: false,
   modelScanBusy: {},
+  modelScanAllBusy: false,
+  modelScanAllProgress: null,
+  modelScanAllOutcome: "",
   mcp: [],
   skills: [],
   selectedSkillIds: [],
@@ -4109,10 +4112,12 @@ async function scanModel(model, buttonNode, card) {
   const key = String(model.id || model.path);
   if (state.modelScanBusy[key]) return;
   state.modelScanBusy[key] = true;
-  buttonNode.disabled = true;
-  buttonNode.textContent = "检测中…";
-  card.classList.remove("clean", "danger", "error");
-  const status = card.querySelector(".omniscience-model-status");
+  if (buttonNode) {
+    buttonNode.disabled = true;
+    buttonNode.textContent = "检测中…";
+  }
+  card?.classList.remove("clean", "danger", "error");
+  const status = card?.querySelector(".omniscience-model-status");
   if (status) status.textContent = "正在使用 gguf-radar 检测…";
   try {
     const result = await request("/omniscience/models/scan", {
@@ -4128,6 +4133,36 @@ async function scanModel(model, buttonNode, card) {
   }
 }
 
+function isGgufModel(model) {
+  return Boolean(model?.security_supported) && /\.gguf$/i.test(String(model.path || model.name || ""));
+}
+
+async function scanAllGgufModels() {
+  if (state.modelScanAllBusy) return;
+  const models = state.models.filter(isGgufModel);
+  if (!models.length) {
+    state.modelScanAllOutcome = "没有可检测的 GGUF 模型。";
+    renderModels();
+    return;
+  }
+  state.modelScanAllBusy = true;
+  state.modelScanAllOutcome = "";
+  state.modelScanAllProgress = { completed: 0, total: models.length };
+  renderModels();
+  try {
+    for (const model of models) {
+      await scanModel(model, null, null);
+      state.modelScanAllProgress.completed += 1;
+      renderModels();
+    }
+    state.modelScanAllOutcome = `全部 GGUF 检测完成（${models.length} 个）。`;
+  } finally {
+    state.modelScanAllBusy = false;
+    state.modelScanAllProgress = null;
+    renderModels();
+  }
+}
+
 function renderModels() {
   const area = document.querySelector(`#${PANEL_ID} .omniscience-models-area`);
   if (!area) return;
@@ -4137,13 +4172,25 @@ function renderModels() {
   );
   const actions = el("div", "omniscience-inline-actions");
   const refresh = button(state.modelsLoading ? "正在刷新…" : "刷新模型列表", "omniscience-primary");
-  refresh.disabled = state.modelsLoading;
+  refresh.disabled = state.modelsLoading || state.modelScanAllBusy;
   refresh.onclick = async () => {
     refresh.disabled = true;
     try { await loadModels(); renderModels(); }
     catch (error) { showError(error); }
   };
-  actions.appendChild(refresh);
+  const ggufModels = state.models.filter(isGgufModel);
+  const scanAllLabel = state.modelScanAllBusy && state.modelScanAllProgress
+    ? `正在检测 GGUF（${state.modelScanAllProgress.completed}/${state.modelScanAllProgress.total}）…`
+    : "检测全部 GGUF";
+  const scanAll = button(scanAllLabel, "omniscience-primary");
+  scanAll.disabled = state.modelsLoading || state.modelScanAllBusy || !ggufModels.length;
+  scanAll.onclick = () => scanAllGgufModels();
+  actions.append(refresh, scanAll);
+  if (state.modelScanAllBusy && state.modelScanAllProgress) {
+    area.appendChild(el("p", "omniscience-model-scan-progress omniscience-hint", scanAllLabel));
+  } else if (state.modelScanAllOutcome) {
+    area.appendChild(el("p", "omniscience-model-scan-progress omniscience-hint", state.modelScanAllOutcome));
+  }
   area.appendChild(actions);
   if (state.modelsLoading && !state.models.length) {
     area.appendChild(el("p", "omniscience-hint", "正在读取 ComfyUI 模型目录…"));
@@ -4153,7 +4200,7 @@ function renderModels() {
     area.appendChild(el("p", "omniscience-hint", "ComfyUI 模型目录中暂未找到模型文件。请先在设置中配置 ComfyUI 目录，或确认 ComfyUI 已注册模型路径。"));
     return;
   }
-  area.appendChild(el("p", "omniscience-model-count", `共 ${state.models.length} 个模型文件`));
+  area.appendChild(el("p", "omniscience-model-count", `共 ${state.models.length} 个模型文件，可检测 GGUF：${ggufModels.length} 个`));
   const list = el("div", "omniscience-model-list");
   state.models.forEach((model) => {
     const card = el("article", "omniscience-model-card");
@@ -4170,7 +4217,9 @@ function renderModels() {
     const status = el("p", "omniscience-model-status omniscience-hint", security ? `最近检测：${modelSecurityLabel(security)}` : model.security_supported ? "尚未检测" : "该文件不是 .gguf，暂不支持安全检测");
     card.append(header, meta, status);
     if (model.security_supported) {
-      const scan = button(security ? "重新检测" : "开始安全检测", "omniscience-secondary omniscience-model-scan");
+      const key = String(model.id || model.path);
+      const scan = button(state.modelScanBusy[key] ? "检测中…" : security ? "重新检测" : "开始安全检测", "omniscience-secondary omniscience-model-scan");
+      scan.disabled = state.modelScanAllBusy || Boolean(state.modelScanBusy[key]);
       scan.onclick = () => scanModel(model, scan, card);
       card.appendChild(scan);
       if (security) {

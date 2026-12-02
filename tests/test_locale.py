@@ -42,6 +42,10 @@ const checks = [
   translator.translate('全局对话') === 'Global chat',
   translator.translate('AI 助手') === 'AI Assistant',
   translator.translate('全能') === 'Omni',
+  translator.translate('检测全部 GGUF') === 'Scan all GGUF',
+  translator.translate('正在检测 GGUF（1/3）…') === 'Scanning GGUF (1/3)…',
+  translator.translate('全部 GGUF 检测完成（3 个）。') === 'Finished scanning all GGUF models (3).',
+  translator.translate('共 4 个模型文件，可检测 GGUF：3 个') === '4 model files; GGUF available to scan: 3',
   translator.translate('检测失败：网络不可用') === 'Scan failed: 网络不可用',
   translator.translate('共 2 种节点类型，3 个工作流实例。') === '2 node types and 3 workflow instances in total.',
   translator.translate('提示词：约 3,886 Token · 13,129 字符') === 'Prompt: about 3,886 tokens · 13,129 characters',
@@ -52,6 +56,10 @@ locale = 'zh';
 checks.push(translator.translate('Global chat') === '全局对话');
 checks.push(translator.translate('AI Assistant') === 'AI 助手');
 checks.push(translator.translate('Omni') === '全能');
+checks.push(translator.translate('Scan all GGUF') === '检测全部 GGUF');
+checks.push(translator.translate('Scanning GGUF (1/3)…') === '正在检测 GGUF（1/3）…');
+checks.push(translator.translate('Finished scanning all GGUF models (3).') === '全部 GGUF 检测完成（3 个）。');
+checks.push(translator.translate('4 model files; GGUF available to scan: 3') === '共 4 个模型文件，可检测 GGUF：3 个');
 checks.push(translator.translate('Prompt: about 3,886 tokens · 13,129 characters') === '提示词：约 3,886 Token · 13,129 字符');
 checks.push(translator.translate('Scan failed: 网络不可用') === '检测失败：网络不可用');
 const attributes = { 'aria-label': 'AI 助手', title: 'AI 助手' };
